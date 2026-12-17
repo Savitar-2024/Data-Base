@@ -1,0 +1,259 @@
+3 запрос:
+План до оптимизации:
+
+
+
+
+
+
+Merge Left Join  (cost=65753.18..71674.55 rows=12 width=164) (actual time=652.788..683.689 rows=12.00 loops=1)
+  Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = mt.month_start)
+  Buffers: shared hit=571 read=4013, temp read=5889 written=3368
+  CTE deals
+    ->  Hash Join  (cost=1.34..12838.48 rows=287960 width=53) (actual time=0.394..226.947 rows=289920.00 loops=1)
+          Hash Cond: (bt.asset_id = a.asset_id)
+          Buffers: shared hit=565 read=4013
+          ->  Seq Scan on broker_transaction bt  (cost=0.00..10427.88 rows=287960 width=34) (actual time=0.305..98.469 rows=289920.00 loops=1)
+                Filter: ((status = ANY ('{success,executed}'::text[])) AND (transaction_at >= '2024-01-01'::date) AND (transaction_at < '2025-01-01'::date))
+                Rows Removed by Filter: 44416
+                Buffers: shared hit=564 read=4013
+          ->  Hash  (cost=1.15..1.15 rows=15 width=31) (actual time=0.025..0.025 rows=15.00 loops=1)
+                Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                Buffers: shared hit=1
+                ->  Seq Scan on asset a  (cost=0.00..1.15 rows=15 width=31) (actual time=0.015..0.017 rows=15.00 loops=1)
+                      Buffers: shared hit=1
+  CTE asset_ranking
+    ->  WindowAgg  (cost=22826.54..35590.21 rows=117978 width=92) (actual time=475.256..505.944 rows=155.00 loops=1)
+          Window: w1 AS (PARTITION BY sold_assets.month_start, sold_assets.asset_type ORDER BY sold_assets.sold_quantity, sold_assets.asset_id ROWS UNBOUNDED PRECEDING)
+          Storage: Memory  Maximum Storage: 17kB
+          Buffers: shared hit=571 read=4013, temp read=843 written=3367
+          ->  Incremental Sort  (cost=22826.43..32935.71 rows=117978 width=84) (actual time=475.232..505.862 rows=155.00 loops=1)
+                Sort Key: sold_assets.month_start, sold_assets.asset_type, sold_assets.sold_quantity DESC, sold_assets.asset_id
+                Presorted Key: sold_assets.month_start
+                Full-sort Groups: 4  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+                Buffers: shared hit=571 read=4013, temp read=843 written=3367
+                ->  Subquery Scan on sold_assets  (cost=22783.06..26027.46 rows=117978 width=84) (actual time=467.111..505.698 rows=155.00 loops=1)
+                      Buffers: shared hit=565 read=4013, temp read=843 written=3367
+                      ->  GroupAggregate  (cost=22783.06..26027.46 rows=117978 width=84) (actual time=467.110..505.672 rows=155.00 loops=1)
+                            Group Key: deals_2.month_start, deals_2.asset_id, deals_2.asset_name, deals_2.asset_type
+                            Buffers: shared hit=565 read=4013, temp read=843 written=3367
+                            ->  Sort  (cost=22783.06..23078.01 rows=117978 width=84) (actual time=466.992..483.417 rows=125934.00 loops=1)
+                                  Sort Key: deals_2.month_start, deals_2.asset_id, deals_2.asset_name, deals_2.asset_type
+                                  Sort Method: external merge  Disk: 6744kB
+                                  Buffers: shared hit=565 read=4013, temp read=843 written=3367
+                                  ->  CTE Scan on deals deals_2  (cost=0.00..7199.00 rows=117978 width=84) (actual time=0.402..412.052 rows=125934.00 loops=1)
+                                        Filter: ((asset_type = ANY ('{stock,bond}'::text[])) AND (operation_type = 'sell'::text))
+                                        Rows Removed by Filter: 163986
+                                        Storage: Disk  Maximum Storage: 20181kB
+                                        Buffers: shared hit=565 read=4013, temp written=2522
+  ->  Merge Left Join  (cost=7953.15..13873.22 rows=12 width=100) (actual time=556.941..587.773 rows=12.00 loops=1)
+        Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = curr.month_start)
+        Buffers: shared hit=571 read=4013, temp read=3366 written=3368
+        ->  Merge Left Join  (cost=0.54..5899.58 rows=12 width=68) (actual time=475.291..506.082 rows=12.00 loops=1)
+              Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = bond.month_start)
+              Buffers: shared hit=571 read=4013, temp read=843 written=3367
+              ->  Merge Left Join  (cost=0.54..2950.07 rows=12 width=36) (actual time=475.287..475.361 rows=12.00 loops=1)
+                    Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = stock.month_start)
+                    Buffers: shared hit=571 read=4013, temp read=654 written=3367
+                    ->  Sort  (cost=0.54..0.57 rows=12 width=4) (actual time=0.019..0.022 rows=12.00 loops=1)
+                          Sort Key: (((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date)
+                          Sort Method: quicksort  Memory: 25kB
+                          ->  Result  (cost=0.00..0.32 rows=12 width=4) (actual time=0.007..0.011 rows=12.00 loops=1)
+                                ->  ProjectSet  (cost=0.00..0.08 rows=12 width=8) (actual time=0.005..0.008 rows=12.00 loops=1)
+                                      ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.001..0.001 rows=1.00 loops=1)
+                    ->  Materialize  (cost=0.00..2949.46 rows=3 width=36) (actual time=475.266..475.328 rows=12.00 loops=1)
+                          Storage: Memory  Maximum Storage: 17kB
+                          Buffers: shared hit=571 read=4013, temp read=654 written=3367
+                          ->  CTE Scan on asset_ranking stock  (cost=0.00..2949.45 rows=3 width=36) (actual time=475.263..475.322 rows=12.00 loops=1)
+                                Filter: ((asset_type = 'stock'::text) AND (rn = 1))
+                                Rows Removed by Filter: 143
+                                Storage: Memory  Maximum Storage: 28kB
+                                Buffers: shared hit=571 read=4013, temp read=654 written=3367
+              ->  Materialize  (cost=0.00..2949.46 rows=3 width=36) (actual time=0.002..30.710 rows=12.00 loops=1)
+                    Storage: Memory  Maximum Storage: 17kB
+                    Buffers: temp read=189
+                    ->  CTE Scan on asset_ranking bond  (cost=0.00..2949.45 rows=3 width=36) (actual time=0.001..30.706 rows=12.00 loops=1)
+                          Filter: ((asset_type = 'bond'::text) AND (rn = 1))
+                          Rows Removed by Filter: 143
+                          Storage: Memory  Maximum Storage: 28kB
+                          Buffers: temp read=189
+        ->  Materialize  (cost=7952.61..7973.59 rows=3 width=36) (actual time=81.648..81.681 rows=12.00 loops=1)
+              Storage: Memory  Maximum Storage: 17kB
+              Buffers: temp read=2523 written=1
+              ->  Subquery Scan on curr  (cost=7952.61..7973.59 rows=3 width=36) (actual time=81.646..81.674 rows=12.00 loops=1)
+                    Filter: (curr.rn = 1)
+                    Buffers: temp read=2523 written=1
+                    ->  WindowAgg  (cost=7952.61..7966.09 rows=600 width=52) (actual time=81.646..81.671 rows=12.00 loops=1)
+                          Window: w1 AS (PARTITION BY deals.month_start ORDER BY (count(*)), deals.instrument_currency ROWS UNBOUNDED PRECEDING)
+                          Run Condition: (row_number() OVER w1 <= 1)
+                          Storage: Memory  Maximum Storage: 17kB
+                          Buffers: temp read=2523 written=1
+                          ->  Sort  (cost=7952.59..7954.09 rows=600 width=44) (actual time=81.639..81.644 rows=36.00 loops=1)
+                                Sort Key: deals.month_start, (count(*)) DESC, deals.instrument_currency
+                                Sort Method: quicksort  Memory: 26kB
+                                Buffers: temp read=2523 written=1
+                                ->  HashAggregate  (cost=7918.90..7924.90 rows=600 width=44) (actual time=81.616..81.624 rows=36.00 loops=1)
+                                      Group Key: deals.month_start, deals.instrument_currency
+                                      Batches: 1  Memory Usage: 49kB
+                                      Buffers: temp read=2523 written=1
+                                      ->  CTE Scan on deals  (cost=0.00..5759.20 rows=287960 width=36) (actual time=0.027..28.160 rows=289920.00 loops=1)
+                                            Storage: Disk  Maximum Storage: 20181kB
+                                            Buffers: temp read=2523 written=1
+  ->  Sort  (cost=9371.34..9371.84 rows=200 width=68) (actual time=93.355..93.357 rows=12.00 loops=1)
+        Sort Key: mt.month_start
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: temp read=2523
+        ->  Subquery Scan on mt  (cost=9358.70..9363.70 rows=200 width=68) (actual time=93.329..93.337 rows=12.00 loops=1)
+              Buffers: temp read=2523
+              ->  HashAggregate  (cost=9358.70..9361.70 rows=200 width=68) (actual time=93.328..93.334 rows=12.00 loops=1)
+                    Group Key: deals_1.month_start
+                    Batches: 1  Memory Usage: 32kB
+                    Buffers: temp read=2523
+                    ->  CTE Scan on deals deals_1  (cost=0.00..5759.20 rows=287960 width=56) (actual time=0.007..29.953 rows=289920.00 loops=1)
+                          Storage: Disk  Maximum Storage: 20181kB
+                          Buffers: temp read=2523
+Planning:
+  Buffers: shared hit=240 read=1
+Planning Time: 8.510 ms
+Execution Time: 706.435 ms
+
+
+
+
+
+
+
+
+Что не нравится:
+- CTE deals - Hash Join - формируется большой промежуточный набор данных из 289 920 записей, который в дальнейшем используется несколько раз
+- CTE Scan on deals - Storage: Disk - промежуточные данные объёмом 20 181 КБ сохраняются на диске из-за недостаточного объёма выделенной оперативной памяти
+- CTE Scan on deals - промежуточный набор данных сканируется три раза для расчёта количества проданных активов, популярности валют и оборота денежных средств
+- Sort - Sort Method: external merge - сортировка 125 934 записей выполняется с использованием диска (Disk: 6744kB).
+- GroupAggregate - планировщик ожидает 117 978 строк после агрегирования, а фактически получает 155. Значительная ошибка оценки количества строк может приводить к неоптимальному выбору плана выполнения
+- Buffers: temp read=5889 written=3368 - большое количество операций чтения и записи временных буферов, вызванное хранением промежуточных результатов и сортировкой на диске
+- Execution Time: 706.435 ms - большое время выполнения запроса, преимущественно из-за обработки большого промежуточного набора данных и использования временных файлов
+
+
+
+Изменили:
+- Увеличен параметр work_mem до 32 МБ для текущей транзакции. Это позволяет выделить больше оперативной памяти для сортировки, агрегирования и хранения промежуточных результатов, уменьшая необходимость использования диска
+- Уменьшено количество столбцов в CTE deals. Получение дополнительной информации об активах перенесено на более поздний этап. Данное изменение рассматривалось как промежуточный вариант оптимизации
+- CTE deals заменён на monthly_groups as materialized. Выполняется предварительная агрегация брокерских транзакций по месяцу, идентификатору актива, типу операции и валюте инструмента
+- В monthly_groups предварительно рассчитываются количество сделок, суммарная стоимость сделок и количество единиц активов. Это позволяет сократить промежуточный набор данных с 289 920 до 356 записей
+- Изменены CTE sold_assets, currency_stats и monthly_turnover - вместо обработки отдельных транзакций используются предварительно агрегированные данные
+
+
+
+
+Merge Left Join  (cost=22188.11..22306.04 rows=12 width=164) (actual time=358.252..358.623 rows=12.00 loops=1)
+  Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = curr.month_start)
+  Buffers: shared hit=669 read=3919
+  CTE monthly_groups
+    ->  HashAggregate  (cost=18597.68..19182.77 rows=33434 width=68) (actual time=357.029..357.304 rows=356.00 loops=1)
+          Group Key: (date_trunc('month'::text, bt.transaction_at))::date, bt.asset_id, bt.operation_type, bt.instrument_currency
+          Batches: 1  Memory Usage: 1233kB
+          Buffers: shared hit=659 read=3919
+          ->  Hash Join  (cost=1.34..12838.48 rows=287960 width=34) (actual time=0.750..242.120 rows=289920.00 loops=1)
+                Hash Cond: (bt.asset_id = a.asset_id)
+                Buffers: shared hit=659 read=3919
+                ->  Seq Scan on broker_transaction bt  (cost=0.00..10427.88 rows=287960 width=34) (actual time=0.695..108.198 rows=289920.00 loops=1)
+                      Filter: ((status = ANY ('{success,executed}'::text[])) AND (transaction_at >= '2024-01-01'::date) AND (transaction_at < '2025-01-01'::date))
+                      Rows Removed by Filter: 44416
+                      Buffers: shared hit=658 read=3919
+                ->  Hash  (cost=1.15..1.15 rows=15 width=12) (actual time=0.034..0.035 rows=15.00 loops=1)
+                      Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                      Buffers: shared hit=1
+                      ->  Seq Scan on asset a  (cost=0.00..1.15 rows=15 width=12) (actual time=0.021..0.023 rows=15.00 loops=1)
+                            Buffers: shared hit=1
+  CTE asset_ranking
+    ->  WindowAgg  (cost=754.29..755.24 rows=11 width=71) (actual time=0.277..0.507 rows=155.00 loops=1)
+          Window: w1 AS (PARTITION BY sold_assets.month_start, sold_assets.asset_type ORDER BY sold_assets.sold_quantity, sold_assets.asset_id ROWS UNBOUNDED PRECEDING)
+          Storage: Memory  Maximum Storage: 17kB
+          Buffers: shared hit=10
+          ->  Incremental Sort  (cost=754.29..755.00 rows=11 width=63) (actual time=0.273..0.450 rows=155.00 loops=1)
+                Sort Key: sold_assets.month_start, sold_assets.asset_type, sold_assets.sold_quantity DESC, sold_assets.asset_id
+                Presorted Key: sold_assets.month_start
+                Full-sort Groups: 4  Sort Method: quicksort  Average Memory: 27kB  Peak Memory: 27kB
+                Buffers: shared hit=10
+                ->  Subquery Scan on sold_assets  (cost=754.25..754.50 rows=11 width=63) (actual time=0.163..0.282 rows=155.00 loops=1)
+                      Buffers: shared hit=1
+                      ->  GroupAggregate  (cost=754.25..754.50 rows=11 width=63) (actual time=0.162..0.269 rows=155.00 loops=1)
+                            Group Key: mg.month_start, a_1.asset_id
+                            Buffers: shared hit=1
+                            ->  Sort  (cost=754.25..754.28 rows=11 width=39) (actual time=0.158..0.165 rows=155.00 loops=1)
+                                  Sort Key: mg.month_start, a_1.asset_id
+                                  Sort Method: quicksort  Memory: 34kB
+                                  Buffers: shared hit=1
+                                  ->  Hash Join  (cost=1.35..754.06 rows=11 width=39) (actual time=0.043..0.113 rows=155.00 loops=1)
+                                        Hash Cond: (mg.asset_id = a_1.asset_id)
+                                        Buffers: shared hit=1
+                                        ->  CTE Scan on monthly_groups mg  (cost=0.00..752.26 rows=167 width=20) (actual time=0.001..0.039 rows=178.00 loops=1)
+                                              Filter: (operation_type = 'sell'::text)
+                                              Rows Removed by Filter: 178
+                                              Storage: Memory  Maximum Storage: 43kB
+                                        ->  Hash  (cost=1.19..1.19 rows=13 width=27) (actual time=0.033..0.033 rows=13.00 loops=1)
+                                              Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                              Buffers: shared hit=1
+                                              ->  Seq Scan on asset a_1  (cost=0.00..1.19 rows=13 width=27) (actual time=0.022..0.025 rows=13.00 loops=1)
+                                                    Filter: (asset_type = ANY ('{stock,bond}'::text[]))
+                                                    Rows Removed by Filter: 2
+                                                    Buffers: shared hit=1
+  ->  Merge Left Join  (cost=1093.16..1093.83 rows=12 width=132) (actual time=357.892..358.214 rows=12.00 loops=1)
+        Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = bond.month_start)
+        Buffers: shared hit=669 read=3919
+        ->  Merge Left Join  (cost=1093.16..1093.51 rows=12 width=100) (actual time=357.885..357.952 rows=12.00 loops=1)
+              Merge Cond: ((((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date) = stock.month_start)
+              Buffers: shared hit=669 read=3919
+              ->  Sort  (cost=1093.16..1093.19 rows=12 width=68) (actual time=357.594..357.597 rows=12.00 loops=1)
+                    Sort Key: (((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date)
+                    Sort Method: quicksort  Memory: 25kB
+                    Buffers: shared hit=659 read=3919
+                    ->  Hash Right Join  (cost=1087.08..1092.95 rows=12 width=68) (actual time=357.574..357.587 rows=12.00 loops=1)
+                          Hash Cond: (monthly_groups.month_start = (((generate_series(('2024-01-01'::date)::timestamp with time zone, ('2024-12-01'::date)::timestamp with time zone, '1 mon'::interval)))::date))
+                          Buffers: shared hit=659 read=3919
+                          ->  HashAggregate  (cost=1086.61..1089.61 rows=200 width=68) (actual time=357.545..357.550 rows=12.00 loops=1)
+                                Group Key: monthly_groups.month_start
+                                Batches: 1  Memory Usage: 32kB
+                                Buffers: shared hit=659 read=3919
+                                ->  CTE Scan on monthly_groups  (cost=0.00..668.68 rows=33434 width=68) (actual time=357.033..357.437 rows=356.00 loops=1)
+                                      Storage: Memory  Maximum Storage: 43kB
+                                      Buffers: shared hit=659 read=3919
+                          ->  Hash  (cost=0.32..0.32 rows=12 width=4) (actual time=0.022..0.023 rows=12.00 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                ->  Result  (cost=0.00..0.32 rows=12 width=4) (actual time=0.007..0.014 rows=12.00 loops=1)
+                                      ->  ProjectSet  (cost=0.00..0.08 rows=12 width=8) (actual time=0.006..0.010 rows=12.00 loops=1)
+                                            ->  Result  (cost=0.00..0.01 rows=1 width=0) (actual time=0.001..0.001 rows=1.00 loops=1)
+              ->  Materialize  (cost=0.00..0.28 rows=1 width=36) (actual time=0.288..0.346 rows=12.00 loops=1)
+                    Storage: Memory  Maximum Storage: 17kB
+                    Buffers: shared hit=10
+                    ->  CTE Scan on asset_ranking stock  (cost=0.00..0.28 rows=1 width=36) (actual time=0.285..0.341 rows=12.00 loops=1)
+                          Filter: ((asset_type = 'stock'::text) AND (rn = 1))
+                          Rows Removed by Filter: 143
+                          Storage: Memory  Maximum Storage: 28kB
+                          Buffers: shared hit=10
+        ->  Materialize  (cost=0.00..0.28 rows=1 width=36) (actual time=0.005..0.255 rows=12.00 loops=1)
+              Storage: Memory  Maximum Storage: 17kB
+              ->  CTE Scan on asset_ranking bond  (cost=0.00..0.28 rows=1 width=36) (actual time=0.001..0.249 rows=12.00 loops=1)
+                    Filter: ((asset_type = 'bond'::text) AND (rn = 1))
+                    Rows Removed by Filter: 143
+                    Storage: Memory  Maximum Storage: 28kB
+  ->  Materialize  (cost=1156.93..1273.95 rows=17 width=36) (actual time=0.211..0.230 rows=12.00 loops=1)
+        Storage: Memory  Maximum Storage: 17kB
+        ->  Subquery Scan on curr  (cost=1156.93..1273.91 rows=17 width=36) (actual time=0.167..0.183 rows=12.00 loops=1)
+              Filter: (curr.rn = 1)
+              ->  WindowAgg  (cost=1156.93..1232.12 rows=3343 width=76) (actual time=0.167..0.180 rows=12.00 loops=1)
+                    Window: w1 AS (PARTITION BY monthly_groups_1.month_start ORDER BY (sum(monthly_groups_1.deal_count)), monthly_groups_1.instrument_currency ROWS UNBOUNDED PRECEDING)
+                    Run Condition: (row_number() OVER w1 <= 1)
+                    Storage: Memory  Maximum Storage: 17kB
+                    ->  Sort  (cost=1156.90..1165.26 rows=3343 width=68) (actual time=0.165..0.167 rows=36.00 loops=1)
+                          Sort Key: monthly_groups_1.month_start, (sum(monthly_groups_1.deal_count)) DESC, monthly_groups_1.instrument_currency
+                          Sort Method: quicksort  Memory: 26kB
+                          ->  HashAggregate  (cost=919.44..961.22 rows=3343 width=68) (actual time=0.134..0.151 rows=36.00 loops=1)
+                                Group Key: monthly_groups_1.month_start, monthly_groups_1.instrument_currency
+                                Batches: 1  Memory Usage: 105kB
+                                ->  CTE Scan on monthly_groups monthly_groups_1  (cost=0.00..668.68 rows=33434 width=44) (actual time=0.000..0.025 rows=356.00 loops=1)
+                                      Storage: Memory  Maximum Storage: 43kB
+Planning:
+  Buffers: shared hit=267
+Planning Time: 8.039 ms
+Execution Time: 359.436 ms

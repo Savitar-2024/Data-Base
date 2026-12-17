@@ -1,0 +1,232 @@
+1 запрос:
+План до оптимизации:
+
+
+
+
+GroupAggregate  (cost=14025.31..52436.79 rows=4 width=110) (actual time=393.188..1743.227 rows=20.00 loops=1)
+  Group Key: bc.contract_id, bw.wallet_id, u.user_id
+  Buffers: shared hit=10279 read=86529
+  ->  Incremental Sort  (cost=14025.31..14027.75 rows=4 width=102) (actual time=321.645..327.059 rows=8327.00 loops=1)
+        Sort Key: bc.contract_id, bw.wallet_id, u.user_id
+        Presorted Key: bc.contract_id, bw.wallet_id
+        Full-sort Groups: 20  Sort Method: quicksort  Average Memory: 32kB  Peak Memory: 32kB
+        Pre-sorted Groups: 20  Sort Method: quicksort  Average Memory: 70kB  Peak Memory: 70kB
+        Buffers: shared hit=879 read=4389
+        ->  Merge Join  (cost=14024.54..14027.57 rows=4 width=102) (actual time=321.457..324.398 rows=8327.00 loops=1)
+              Merge Cond: ((bc.contract_id = bw.broker_contract_id) AND (bt.wallet_id = bw.wallet_id))
+              Buffers: shared hit=879 read=4389
+              ->  Sort  (cost=14020.21..14021.01 rows=319 width=90) (actual time=321.348..322.423 rows=8327.00 loops=1)
+                    Sort Key: bc.contract_id, bt.wallet_id
+                    Sort Method: quicksort  Memory: 1341kB
+                    Buffers: shared hit=878 read=4389
+                    ->  Hash Join  (cost=11879.20..14006.94 rows=319 width=90) (actual time=295.395..318.176 rows=8327.00 loops=1)
+                          Hash Cond: (bt.card_id = card.card_id)
+                          Buffers: shared hit=878 read=4389
+                          ->  Seq Scan on bank_transaction bt  (cost=0.00..1999.07 rows=33463 width=24) (actual time=0.134..19.429 rows=33335.00 loops=1)
+                                Filter: ((status = ANY ('{success,completed}'::text[])) AND (direction = 'card_to_wallet'::text) AND (transaction_at <= now()) AND (transaction_at >= (now() - '1 mon'::interval)))
+                                Rows Removed by Filter: 16813
+                                Buffers: shared hit=620
+                          ->  Hash  (cost=11879.18..11879.18 rows=1 width=82) (actual time=295.244..295.324 rows=20.00 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                                Buffers: shared hit=258 read=4389
+                                ->  Nested Loop  (cost=1005.74..11879.18 rows=1 width=82) (actual time=193.457..295.264 rows=20.00 loops=1)
+                                      Join Filter: (bc.user_id = card.user_id)
+                                      Rows Removed by Join Filter: 1580
+                                      Buffers: shared hit=258 read=4389
+                                      ->  Nested Loop  (cost=1005.74..11874.87 rows=1 width=82) (actual time=193.441..294.591 rows=20.00 loops=1)
+                                            Join Filter: (u.user_id = bc.user_id)
+                                            Rows Removed by Join Filter: 1580
+                                            Buffers: shared hit=218 read=4389
+                                            ->  Nested Loop Anti Join  (cost=1005.74..11872.07 rows=1 width=57) (actual time=193.405..293.750 rows=20.00 loops=1)
+                                                  Join Filter: (bc2.user_id = u.user_id)
+                                                  Rows Removed by Join Filter: 1011308
+                                                  Buffers: shared hit=198 read=4389
+                                                  ->  Index Scan using app_user_pkey on app_user u  (cost=0.14..15.34 rows=80 width=57) (actual time=0.011..0.110 rows=80.00 loops=1)
+                                                        Index Searches: 1
+                                                        Buffers: shared hit=4
+                                                  ->  Materialize  (cost=1005.60..11665.76 rows=24235 width=8) (actual time=1.988..2.816 rows=12642.10 loops=80)
+                                                        Storage: Memory  Maximum Storage: 982kB
+                                                        Buffers: shared hit=194 read=4389
+                                                        ->  Gather  (cost=1005.60..11544.58 rows=24235 width=8) (actual time=159.010..184.579 rows=23220.00 loops=1)
+                                                              Workers Planned: 2
+                                                              Workers Launched: 2
+                                                              Buffers: shared hit=194 read=4389
+                                                              ->  Hash Join  (cost=5.60..8121.08 rows=10098 width=8) (actual time=96.341..113.509 rows=7740.00 loops=3)
+                                                                    Hash Cond: (bw2.broker_contract_id = bc2.contract_id)
+                                                                    Buffers: shared hit=194 read=4389
+                                                                    ->  Hash Join  (cost=2.80..8090.38 rows=10098 width=8) (actual time=95.607..108.316 rows=7740.00 loops=3)
+                                                                          Hash Cond: (t.wallet_id = bw2.wallet_id)
+                                                                          Buffers: shared hit=191 read=4389
+                                                                          ->  Parallel Seq Scan on broker_transaction t  (cost=0.00..8059.67 rows=10098 width=8) (actual time=94.199..103.655 rows=7740.00 loops=3)
+                                                                                Filter: ((status = ANY ('{success,executed}'::text[])) AND (transaction_at <= now()) AND (transaction_at >= (now() - '1 mon'::interval)))
+                                                                                Rows Removed by Filter: 103705
+                                                                                Buffers: shared hit=188 read=4389
+                                                                          ->  Hash  (cost=1.80..1.80 rows=80 width=16) (actual time=1.383..1.383 rows=80.00 loops=3)
+                                                                                Buckets: 1024  Batches: 1  Memory Usage: 12kB
+                                                                                Buffers: shared hit=3
+                                                                                ->  Seq Scan on broker_wallet bw2  (cost=0.00..1.80 rows=80 width=16) (actual time=1.344..1.355 rows=80.00 loops=3)
+                                                                                      Buffers: shared hit=3
+                                                                    ->  Hash  (cost=1.80..1.80 rows=80 width=16) (actual time=0.699..0.700 rows=80.00 loops=3)
+                                                                          Buckets: 1024  Batches: 1  Memory Usage: 12kB
+                                                                          Buffers: shared hit=3
+                                                                          ->  Seq Scan on broker_contract bc2  (cost=0.00..1.80 rows=80 width=16) (actual time=0.658..0.669 rows=80.00 loops=3)
+                                                                                Buffers: shared hit=3
+                                            ->  Seq Scan on broker_contract bc  (cost=0.00..1.80 rows=80 width=25) (actual time=0.008..0.013 rows=80.00 loops=20)
+                                                  Buffers: shared hit=20
+                                      ->  Seq Scan on bank_card card  (cost=0.00..3.31 rows=80 width=16) (actual time=0.005..0.018 rows=80.00 loops=20)
+                                            Filter: (card_type = 'debit'::text)
+                                            Rows Removed by Filter: 25
+                                            Buffers: shared hit=40
+              ->  Sort  (cost=4.33..4.53 rows=80 width=28) (actual time=0.093..0.101 rows=80.00 loops=1)
+                    Sort Key: bw.broker_contract_id, bw.wallet_id
+                    Sort Method: quicksort  Memory: 28kB
+                    Buffers: shared hit=1
+                    ->  Seq Scan on broker_wallet bw  (cost=0.00..1.80 rows=80 width=28) (actual time=0.031..0.039 rows=80.00 loops=1)
+                          Buffers: shared hit=1
+  SubPlan 1
+    ->  Aggregate  (cost=9602.23..9602.24 rows=1 width=8) (actual time=70.720..70.720 rows=1.00 loops=20)
+          Buffers: shared hit=9400 read=82140
+          ->  Seq Scan on broker_transaction t_1  (cost=0.00..9592.04 rows=4076 width=8) (actual time=0.121..70.409 rows=3624.00 loops=20)
+                Filter: ((status = ANY ('{success,executed}'::text[])) AND (wallet_id = bw.wallet_id))
+                Rows Removed by Filter: 330712
+                Buffers: shared hit=9400 read=82140
+Planning:
+  Buffers: shared hit=452 read=6
+Planning Time: 19.091 ms
+Execution Time: 1744.210 ms
+
+
+
+
+
+Что не нравится:
+- SubPlan 1 - Seq Scan on broker_transaction - последовательное сканирование таблицы из 334 336 записей выполняется 20 раз (loops=20)
+- SubPlan 1 - Buffers: shared hit=9400 read=82140 - большое количество обращений к буферам при определении даты последней сделки
+- Nested Loop Anti Join — выполняется большое количество избыточных сравнений, в результате которых отбрасывается 1 011 308 комбинаций строк (Rows Removed by Join Filter)
+- Nested Loop - Seq Scan on bank_card - таблица банковских карт повторно сканируется 20 раз. Аналогичная ситуация наблюдается с таблицей broker_contract
+- Merge Join - планировщик ожидает 4 строки, а фактически получает 8327. Значительная ошибка оценки количества строк может приводить к не самому лучшему выбору алгоритмов соединения
+- GroupAggregate - ожидаемое количество результирующих строк равно 4, фактическое - 20
+- Execution Time: 1744.210 ms - большое время выполнения запроса, преимущественно из-за многократного последовательного сканирования таблицы брокерских транзакций
+
+
+
+Изменили:
+- Создан составной частичный индекс idx_lab7_broker_wallet_time по столбцам wallet_id и transaction_at desc
+Индекс содержит только успешные транзакции (success, executed), это позволяет получать дату последней сделки без полного сканирования таблицы broker_transaction
+
+
+- Добавлен CTE recent_traders as materialized - предварительно формируется множество уникальных идентификаторов пользователей, совершавших успешные сделки за последний месяц. Это позволяет сократить количество избыточных сравнений при выполнении not exists
+- Добавлен CTE eligible_accounts as materialized - предварительно формируется множество пользователей, их договоров, кошельков и дебетовых карт с исключением пользователей из recent_traders. Это позволяет избежать многократного сканирования небольших таблиц и сократить объём данных для последующего соединения с bank_transaction
+
+
+
+
+Получили:
+
+
+
+
+
+GroupAggregate  (cost=3290.63..3291.21 rows=1 width=144) (actual time=82.547..85.750 rows=20.00 loops=1)
+  Group Key: ea.user_id, ea.contract_id, ea.wallet_id, ea.full_name, ea.contract_number, ea.balance, ea.profit_loss
+  Buffers: shared hit=898 read=151
+  CTE recent_traders
+    ->  HashAggregate  (cost=1026.88..1027.68 rows=80 width=8) (actual time=52.096..52.107 rows=60.00 loops=1)
+          Group Key: bc2.user_id
+          Batches: 1  Memory Usage: 32kB
+          Buffers: shared hit=162 read=151
+          ->  Hash Join  (cost=6.03..966.30 rows=24232 width=8) (actual time=13.175..49.358 rows=23220.00 loops=1)
+                Hash Cond: (bw2.broker_contract_id = bc2.contract_id)
+                Buffers: shared hit=162 read=151
+                ->  Hash Join  (cost=3.23..896.52 rows=24232 width=8) (actual time=13.055..46.196 rows=23220.00 loops=1)
+                      Hash Cond: (t.wallet_id = bw2.wallet_id)
+                      Buffers: shared hit=161 read=151
+                      ->  Index Only Scan using idx_lab7_broker_wallet_time on broker_transaction t  (cost=0.43..826.74 rows=24232 width=8) (actual time=12.916..42.608 rows=23220.00 loops=1)
+                            Index Cond: ((transaction_at >= (now() - '1 mon'::interval)) AND (transaction_at <= now()))
+                            Heap Fetches: 0
+                            Index Searches: 81
+                            Buffers: shared hit=160 read=151
+                      ->  Hash  (cost=1.80..1.80 rows=80 width=16) (actual time=0.091..0.092 rows=80.00 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 12kB
+                            Buffers: shared hit=1
+                            ->  Seq Scan on broker_wallet bw2  (cost=0.00..1.80 rows=80 width=16) (actual time=0.037..0.046 rows=80.00 loops=1)
+                                  Buffers: shared hit=1
+                ->  Hash  (cost=1.80..1.80 rows=80 width=16) (actual time=0.039..0.039 rows=80.00 loops=1)
+                      Buckets: 1024  Batches: 1  Memory Usage: 12kB
+                      Buffers: shared hit=1
+                      ->  Seq Scan on broker_contract bc2  (cost=0.00..1.80 rows=80 width=16) (actual time=0.009..0.015 rows=80.00 loops=1)
+                            Buffers: shared hit=1
+  CTE eligible_accounts
+    ->  Nested Loop  (cost=8.98..12.77 rows=1 width=102) (actual time=52.307..52.384 rows=20.00 loops=1)
+          Buffers: shared hit=208 read=151
+          ->  Hash Join  (cost=8.83..12.46 rows=1 width=82) (actual time=52.288..52.330 rows=20.00 loops=1)
+                Hash Cond: (card.user_id = bc.user_id)
+                Buffers: shared hit=168 read=151
+                ->  Seq Scan on bank_card card  (cost=0.00..3.31 rows=80 width=16) (actual time=0.013..0.040 rows=80.00 loops=1)
+                      Filter: (card_type = 'debit'::text)
+                      Rows Removed by Filter: 25
+                      Buffers: shared hit=2
+                ->  Hash  (cost=8.82..8.82 rows=1 width=82) (actual time=52.266..52.268 rows=20.00 loops=1)
+                      Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                      Buffers: shared hit=166 read=151
+                      ->  Hash Join  (cost=6.71..8.82 rows=1 width=82) (actual time=52.235..52.255 rows=20.00 loops=1)
+                            Hash Cond: (bc.user_id = u.user_id)
+                            Buffers: shared hit=166 read=151
+                            ->  Seq Scan on broker_contract bc  (cost=0.00..1.80 rows=80 width=25) (actual time=0.009..0.013 rows=80.00 loops=1)
+                                  Buffers: shared hit=1
+                            ->  Hash  (cost=6.70..6.70 rows=1 width=57) (actual time=52.212..52.214 rows=20.00 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 10kB
+                                  Buffers: shared hit=165 read=151
+                                  ->  Hash Anti Join  (cost=2.60..6.70 rows=1 width=57) (actual time=52.170..52.204 rows=20.00 loops=1)
+                                        Hash Cond: (u.user_id = rt.user_id)
+                                        Buffers: shared hit=165 read=151
+                                        ->  Seq Scan on app_user u  (cost=0.00..3.80 rows=80 width=57) (actual time=0.010..0.027 rows=80.00 loops=1)
+                                              Buffers: shared hit=3
+                                        ->  Hash  (cost=1.60..1.60 rows=80 width=8) (actual time=52.150..52.151 rows=60.00 loops=1)
+                                              Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                                              Buffers: shared hit=162 read=151
+                                              ->  CTE Scan on recent_traders rt  (cost=0.00..1.60 rows=80 width=8) (actual time=52.099..52.121 rows=60.00 loops=1)
+                                                    Storage: Memory  Maximum Storage: 18kB
+                                                    Buffers: shared hit=162 read=151
+          ->  Index Scan using broker_wallet_broker_contract_id_key on broker_wallet bw  (cost=0.14..0.31 rows=1 width=28) (actual time=0.002..0.002 rows=1.00 loops=20)
+                Index Cond: (broker_contract_id = bc.contract_id)
+                Index Searches: 20
+                Buffers: shared hit=40
+  ->  Sort  (cost=2250.18..2250.19 rows=5 width=136) (actual time=82.340..82.674 rows=8327.00 loops=1)
+        Sort Key: ea.user_id, ea.contract_id, ea.wallet_id, ea.full_name, ea.contract_number, ea.balance, ea.profit_loss
+        Sort Method: quicksort  Memory: 1364kB
+        Buffers: shared hit=837 read=151
+        ->  Hash Join  (cost=0.04..2250.12 rows=5 width=136) (actual time=52.495..75.797 rows=8327.00 loops=1)
+              Hash Cond: ((bt.wallet_id = ea.wallet_id) AND (bt.card_id = ea.card_id))
+              Buffers: shared hit=828 read=151
+              ->  Seq Scan on bank_transaction bt  (cost=0.00..1999.07 rows=33462 width=24) (actual time=0.072..19.038 rows=33335.00 loops=1)
+                    Filter: ((status = ANY ('{success,completed}'::text[])) AND (direction = 'card_to_wallet'::text) AND (transaction_at <= now()) AND (transaction_at >= (now() - '1 mon'::interval)))
+                    Rows Removed by Filter: 16813
+                    Buffers: shared hit=620
+              ->  Hash  (cost=0.02..0.02 rows=1 width=136) (actual time=52.411..52.411 rows=20.00 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                    Buffers: shared hit=208 read=151
+                    ->  CTE Scan on eligible_accounts ea  (cost=0.00..0.02 rows=1 width=136) (actual time=52.310..52.398 rows=20.00 loops=1)
+                          Storage: Memory  Maximum Storage: 19kB
+                          Buffers: shared hit=208 read=151
+  SubPlan 4
+    ->  Result  (cost=0.45..0.46 rows=1 width=8) (actual time=0.008..0.008 rows=1.00 loops=20)
+          Buffers: shared hit=61
+          InitPlan 3
+            ->  Limit  (cost=0.42..0.45 rows=1 width=8) (actual time=0.008..0.008 rows=1.00 loops=20)
+                  Buffers: shared hit=61
+                  ->  Index Only Scan using idx_lab7_broker_wallet_time on broker_transaction t_1  (cost=0.42..111.75 rows=4076 width=8) (actual time=0.007..0.007 rows=1.00 loops=20)
+                        Index Cond: (wallet_id = ea.wallet_id)
+                        Heap Fetches: 0
+                        Index Searches: 20
+                        Buffers: shared hit=61
+Planning:
+  Buffers: shared hit=439 dirtied=2
+Planning Time: 19.150 ms
+Execution Time: 86.192 ms
+
+
+
+
+
